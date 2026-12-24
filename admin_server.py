@@ -1,0 +1,160 @@
+"""Dedicated 2nd server for the IPL Auction Admin Panel (no login required)."""
+import base64
+import json
+import mimetypes
+import os
+import re
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+from db_turso import TursoClient
+
+ROOT = Path(__file__).resolve().parent
+
+
+def load_env():
+    env_path = ROOT / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
+
+
+load_env()
+
+ADMIN_PORT = int(os.environ.get("ADMIN_PORT", "5556"))
+MAIN_PORT = int(os.environ.get("PORT", "5555"))
+TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "")
+TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "")
+
+db = TursoClient(TURSO_URL, TURSO_TOKEN)
+try:
+    if TURSO_URL and TURSO_TOKEN:
+        db.init_schema()
+        print("[AdminDB] Connected to Turso & verified schema.")
+except Exception as exc:
+    print(f"[AdminDB] Warning: Turso init_schema failed ({exc})")
+
+
+class AdminHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        print(f"[AdminHTTP] {self.address_string()} - {fmt % args}")
+
+    def _send_json(self, status: int, payload: dict):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0 or length > 10_000_000:
+            return {}
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+
+        if path == "/api/admin/data":
+            players = db.get_admin_config("players")
+            baskets_cfg = db.get_admin_config("baskets") or {"baskets": {}, "sequence": []}
+            logos = db.get_admin_config("logos") or {}
+            policy = db.get_admin_config("policy") or ""
+            return self._send_json(200, {
+                "players": players,
+                "baskets": baskets_cfg.get("baskets", {}),
+                "sequence": baskets_cfg.get("sequence", []),
+                "logos": logos,
+                "policy": policy,
+                "mainGameUrl": f"http://127.0.0.1:{MAIN_PORT}/",
+            })
+
+        if path in ("/", "", "/admin", "/admin/"):
+            rel = "admin/index.html"
+        else:
+            rel = path.lstrip("/")
+
+        # Allow only admin/* and assets/*; block .env, *.py, etc.
+        if not (rel.startswith("admin/") or rel.startswith("assets/")) or ".." in rel:
+            self.send_error(403, "Forbidden")
+            return
+
+        target = (ROOT / rel).resolve()
+        if not str(target).startswith(str(ROOT)) or not target.is_file():
+            self.send_error(404, "Not Found")
+            return
+
+        ctype, _ = mimetypes.guess_type(str(target))
+        data = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            body = self._read_json()
+        except Exception:
+            return self._send_json(400, {"error": "Invalid JSON body"})
+
+        if path == "/api/admin/players":
+            players = body.get("players")
+            if not isinstance(players, list):
+                return self._send_json(400, {"error": "players must be a list"})
+            db.set_admin_config("players", players)
+            return self._send_json(200, {"ok": True, "count": len(players)})
+
+        if path == "/api/admin/baskets":
+            baskets = body.get("baskets") or {}
+            sequence = body.get("sequence") or []
+            db.set_admin_config("baskets", {"baskets": baskets, "sequence": sequence})
+            return self._send_json(200, {"ok": True})
+
+        if path == "/api/admin/logos":
+            logos = body.get("logos") or {}
+            db.set_admin_config("logos", logos)
+            return self._send_json(200, {"ok": True})
+
+        if path == "/api/admin/policy":
+            policy = str(body.get("policy", "")).strip()
+            db.set_admin_config("policy", policy)
+            return self._send_json(200, {"ok": True})
+
+        if path == "/api/admin/upload":
+            data_url = str(body.get("dataUrl", ""))
+            filename = str(body.get("filename", "player.png"))
+            if not data_url.startswith("data:image/") or "," not in data_url:
+                return self._send_json(400, {"error": "Invalid image data"})
+            header, b64 = data_url.split(",", 1)
+            ext = "jpg" if ("jpeg" in header or "jpg" in header) else ("webp" if "webp" in header else "png")
+            safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", Path(filename).stem)[:32] or "player"
+            try:
+                out_dir = ROOT / "assets" / "players"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                out_name = f"{safe_stem}_{int(time.time() * 1000)}.{ext}"
+                (out_dir / out_name).write_bytes(base64.b64decode(b64))
+                return self._send_json(200, {"url": f"/assets/players/{out_name}"})
+            except OSError:
+                # Read-only serverless filesystem (e.g., Vercel): return dataUrl directly
+                return self._send_json(200, {"url": data_url})
+
+        return self._send_json(404, {"error": "Unknown API route"})
+
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer(("127.0.0.1", ADMIN_PORT), AdminHandler)
+    print(f"[AdminServer] IPL Auction Admin Panel running at http://127.0.0.1:{ADMIN_PORT}/")
+    srv.serve_forever()

@@ -1,0 +1,430 @@
+const RAW = `Virat Kohli,BAT,India,200,95;Rohit Sharma,BAT,India,200,90;Shubman Gill,BAT,India,200,91;Yashasvi Jaiswal,BAT,India,200,90;Suryakumar Yadav,BAT,India,200,90;Shreyas Iyer,BAT,India,200,89;Ruturaj Gaikwad,BAT,India,200,85;Rinku Singh,BAT,India,100,81;Tilak Varma,BAT,India,150,85;Travis Head,BAT,Australia,200,90;David Miller,BAT,South Africa,150,82;Harry Brook,BAT,England,200,81;Devon Conway,BAT,New Zealand,150,81;KL Rahul,WK,India,200,89;Rishabh Pant,WK,India,200,87;Sanju Samson,WK,India,200,88;Ishan Kishan,WK,India,200,85;Jitesh Sharma,WK,India,100,78;Dhruv Jurel,WK,India,100,79;Jos Buttler,WK,England,200,90;Heinrich Klaasen,WK,South Africa,200,91;Nicholas Pooran,WK,West Indies,200,90;Phil Salt,WK,England,200,85;Quinton de Kock,WK,South Africa,100,81;Hardik Pandya,AR,India,200,90;Ravindra Jadeja,AR,India,200,87;Axar Patel,AR,India,200,87;Abhishek Sharma,AR,India,200,91;Washington Sundar,AR,India,150,80;Shivam Dube,AR,India,150,83;Sunil Narine,AR,West Indies,200,90;Andre Russell,AR,West Indies,200,83;Cameron Green,AR,Australia,200,85;Marco Jansen,AR,South Africa,150,83;Sam Curran,AR,England,200,80;Mitchell Marsh,AR,Australia,200,85;Liam Livingstone,AR,England,200,80;Jasprit Bumrah,BOWL,India,200,97;Arshdeep Singh,BOWL,India,200,88;Mohammed Siraj,BOWL,India,200,84;Mohammed Shami,BOWL,India,200,82;Kuldeep Yadav,BOWL,India,200,88;Yuzvendra Chahal,BOWL,India,200,84;Varun Chakaravarthy,BOWL,India,200,89;Ravi Bishnoi,BOWL,India,200,80;Bhuvneshwar Kumar,BOWL,India,200,84;Prasidh Krishna,BOWL,India,150,83;Harshit Rana,BOWL,India,100,79;Rashid Khan,BOWL,Afghanistan,200,91;Noor Ahmad,BOWL,Afghanistan,150,85;Trent Boult,BOWL,New Zealand,200,86;Josh Hazlewood,BOWL,Australia,200,91;Pat Cummins,BOWL,Australia,200,87;Mitchell Starc,BOWL,Australia,200,88;Kagiso Rabada,BOWL,South Africa,200,85;Jofra Archer,BOWL,England,200,85;Matheesha Pathirana,BOWL,Sri Lanka,200,80;Wanindu Hasaranga,BOWL,Sri Lanka,200,79`;
+
+function buildDefaultPlayers() {
+  const list = RAW.split(';').map((s, idx) => {
+    const [n, role, c, b, r] = s.split(',');
+    const m = 20 + (+r % 60);
+    return {
+      id: idx, n, role, c, base: +b, r: +r, photo: '',
+      m,
+      runs: role === 'BOWL' ? 120 : Math.floor(+r * m / 3),
+      wk: /BOWL|AR/.test(role) ? Math.floor(m * +r / 90) : 0,
+      sr: Math.floor(110 + +r / 2)
+    };
+  });
+  for (let i = 1; list.length < 220; i++) {
+    const role = ['BAT', 'BOWL', 'AR', 'WK'][i % 4];
+    const r = 55 + (i % 18);
+    const m = 12 + (i % 25);
+    list.push({
+      id: list.length,
+      n: 'Uncapped Prospect ' + i,
+      role,
+      c: i % 7 ? 'India' : 'Australia',
+      base: 30,
+      r,
+      photo: '',
+      m,
+      runs: role === 'BOWL' ? 60 : Math.floor(r * m / 3),
+      wk: /BOWL|AR/.test(role) ? Math.floor(m * r / 90) : 0,
+      sr: Math.floor(110 + r / 2)
+    });
+  }
+  return list;
+}
+
+const FRANCHISES = [
+  'Chennai Super Kings',
+  'Delhi Capitals',
+  'Gujarat Titans',
+  'Kolkata Knight Riders',
+  'Lucknow Super Giants',
+  'Mumbai Indians',
+  'Punjab Kings',
+  'Rajasthan Royals',
+  'Royal Challengers Bengaluru',
+  'Sunrisers Hyderabad'
+];
+
+let players = [];
+let baskets = { B1: [], B2: [], B3: [] };
+let sequence = ['B1', 'B2', 'B3'];
+let logos = {};
+let policyText = 'Your Name, Email ID, User ID, Age, and auction progress are stored securely in the database to run your IPL Auction profile.';
+let activeTab = 'players'; // 'players' | 'baskets' | 'logos' | 'policy'
+let activeBasket = 'B1';
+let searchQ = '';
+let basketSearchQ = '';
+let editingId = null;
+let toastMsg = '';
+let toastTimer = null;
+let mainGameUrl = 'http://127.0.0.1:5555/';
+
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+function showToast(msg) {
+  toastMsg = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastMsg = ''; render(); }, 2500);
+  render();
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+async function loadAdminData() {
+  try {
+    const data = await api('/api/admin/data');
+    players = Array.isArray(data.players) && data.players.length ? data.players : buildDefaultPlayers();
+    baskets = data.baskets && Object.keys(data.baskets).length ? data.baskets : { B1: [], B2: [], B3: [] };
+    sequence = Array.isArray(data.sequence) && data.sequence.length ? data.sequence : Object.keys(baskets);
+    logos = data.logos || {};
+    if (data.policy) policyText = data.policy;
+    if (data.mainGameUrl) mainGameUrl = data.mainGameUrl;
+    if (!sequence.includes(activeBasket)) activeBasket = sequence[0] || 'B1';
+  } catch {
+    players = buildDefaultPlayers();
+  }
+  render();
+}
+
+async function savePlayersToBackend(msg = 'Players saved to Turso DB!') {
+  await api('/api/admin/players', { method: 'POST', body: JSON.stringify({ players }) });
+  showToast(msg);
+}
+
+async function saveBasketsToBackend(msg = 'Basket & sequence saved!') {
+  await api('/api/admin/baskets', { method: 'POST', body: JSON.stringify({ baskets, sequence }) });
+  showToast(msg);
+}
+
+function readImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+}
+
+async function uploadImageFile(file) {
+  const dataUrl = await readImageAsDataUrl(file);
+  const res = await api('/api/admin/upload', {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, dataUrl })
+  });
+  return res.url;
+}
+
+async function handleRowImageUpload(playerId, input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const url = await uploadImageFile(file);
+    const p = players.find(x => x.id === playerId);
+    if (p) {
+      p.photo = url;
+      await savePlayersToBackend(`Uploaded photo for ${p.n}!`);
+    }
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+async function addNewPlayer() {
+  const n = document.getElementById('npName').value.trim();
+  const role = document.getElementById('npRole').value;
+  const c = document.getElementById('npCountry').value.trim() || 'India';
+  const base = Number(document.getElementById('npBase').value) || 30;
+  const r = Number(document.getElementById('npRating').value) || 75;
+  const runs = Number(document.getElementById('npRuns').value) || 0;
+  const wk = Number(document.getElementById('npWk').value) || 0;
+  const file = document.getElementById('npPhoto').files?.[0];
+
+  if (n.length < 2) return alert('Enter player name.');
+
+  let photo = '';
+  if (file) {
+    try { photo = await uploadImageFile(file); } catch (e) { return alert(e.message); }
+  }
+
+  const nextId = players.reduce((m, p) => Math.max(m, p.id), -1) + 1;
+  players.unshift({
+    id: nextId, n, role, c, base, r, photo,
+    m: 20, runs, wk, sr: Math.floor(110 + r / 2)
+  });
+  await savePlayersToBackend(`Added ${n} & saved!`);
+}
+
+async function saveEditedPlayer(playerId) {
+  const p = players.find(x => x.id === playerId);
+  if (!p) return;
+  p.n = document.getElementById('edName').value.trim() || p.n;
+  p.role = document.getElementById('edRole').value;
+  p.c = document.getElementById('edCountry').value.trim() || p.c;
+  p.base = Number(document.getElementById('edBase').value) || p.base;
+  p.r = Number(document.getElementById('edRating').value) || p.r;
+  p.runs = Number(document.getElementById('edRuns').value) || 0;
+  p.wk = Number(document.getElementById('edWk').value) || 0;
+  editingId = null;
+  await savePlayersToBackend(`Updated ${p.n}!`);
+}
+
+function addPlayerToBasket(playerId) {
+  const list = baskets[activeBasket] || (baskets[activeBasket] = []);
+  if (list.includes(playerId)) return showToast('Player already in ' + activeBasket);
+  if (list.length >= 15) return alert(`${activeBasket} already has 15 players (max 15 per basket).`);
+  list.push(playerId);
+  render();
+}
+
+function removePlayerFromBasket(playerId) {
+  baskets[activeBasket] = (baskets[activeBasket] || []).filter(id => id !== playerId);
+  render();
+}
+
+function addNewBasket() {
+  let num = sequence.length + 1;
+  while (baskets['B' + num]) num++;
+  const name = 'B' + num;
+  baskets[name] = [];
+  sequence.push(name);
+  activeBasket = name;
+  render();
+}
+
+function moveBasket(idx, dir) {
+  const target = idx + dir;
+  if (target < 0 || target >= sequence.length) return;
+  const tmp = sequence[idx];
+  sequence[idx] = sequence[target];
+  sequence[target] = tmp;
+  render();
+}
+
+function renderPlayersTab() {
+  const filtered = players.filter(p =>
+    (p.n + ' ' + p.c + ' ' + p.role).toLowerCase().includes(searchQ.toLowerCase())
+  );
+
+  return `
+    <div class="card">
+      <h2 style="font-size:28px;color:var(--gold)">Add New Player</h2>
+      <div class="form-grid">
+        <div class="field"><label>Name</label><input id="npName" placeholder="Player Name"></div>
+        <div class="field"><label>Role</label><select id="npRole"><option>BAT</option><option>BOWL</option><option>AR</option><option>WK</option></select></div>
+        <div class="field"><label>Country</label><input id="npCountry" value="India"></div>
+        <div class="field"><label>Base Price (Lakh)</label><input id="npBase" type="number" value="100"></div>
+        <div class="field"><label>Rating</label><input id="npRating" type="number" value="80"></div>
+        <div class="field"><label>Runs</label><input id="npRuns" type="number" value="500"></div>
+        <div class="field"><label>Wickets</label><input id="npWk" type="number" value="10"></div>
+        <div class="field"><label>Picture</label><input id="npPhoto" type="file" accept="image/*"></div>
+        <button class="go" onclick="addNewPlayer()">+ Add Player</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="topbar" style="margin-bottom:10px">
+        <h2 style="font-size:28px;color:var(--gold)">All Players (${filtered.length})</h2>
+        <input placeholder="Search player, country, or role..." value="${esc(searchQ)}" oninput="searchQ=this.value;render()" style="min-width:260px">
+      </div>
+      <table>
+        <tr>
+          <th>Pic</th><th>Name</th><th>Country</th><th>Role</th><th>Base (L)</th><th>Rating</th><th>Runs</th><th>Wickets</th><th>Upload Pic</th><th>Edit</th>
+        </tr>
+        ${filtered.slice(0, 120).map(p => {
+          const thumb = p.photo
+            ? `<img class="thumb" src="${esc(p.photo)}" alt="">`
+            : `<div class="thumb">${esc(p.n.split(' ').map(w => w[0]).join('').slice(0, 2))}</div>`;
+          if (editingId === p.id) {
+            return `
+              <tr>
+                <td>${thumb}</td>
+                <td><input id="edName" value="${esc(p.n)}" style="width:150px"></td>
+                <td><input id="edCountry" value="${esc(p.c)}" style="width:100px"></td>
+                <td><select id="edRole">${['BAT', 'BOWL', 'AR', 'WK'].map(r => `<option ${p.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
+                <td><input id="edBase" type="number" value="${p.base}" style="width:75px"></td>
+                <td><input id="edRating" type="number" value="${p.r}" style="width:65px"></td>
+                <td><input id="edRuns" type="number" value="${p.runs}" style="width:75px"></td>
+                <td><input id="edWk" type="number" value="${p.wk}" style="width:65px"></td>
+                <td><input type="file" accept="image/*" onchange="handleRowImageUpload(${p.id}, this)" style="width:150px"></td>
+                <td>
+                  <button class="go" onclick="saveEditedPlayer(${p.id})">Save</button>
+                  <button onclick="editingId=null;render()">Cancel</button>
+                </td>
+              </tr>
+            `;
+          }
+          return `
+            <tr>
+              <td>${thumb}</td>
+              <td><strong>${esc(p.n)}</strong></td>
+              <td>${esc(p.c)}</td>
+              <td>${esc(p.role)}</td>
+              <td>₹${p.base} L</td>
+              <td>${p.r}</td>
+              <td>${p.runs}</td>
+              <td>${p.wk}</td>
+              <td><input type="file" accept="image/*" onchange="handleRowImageUpload(${p.id}, this)" style="width:160px"></td>
+              <td><button class="secondary" onclick="editingId=${p.id};render()">Edit</button></td>
+            </tr>
+          `;
+        }).join('')}
+      </table>
+    </div>
+  `;
+}
+
+function renderBasketsTab() {
+  const curList = baskets[activeBasket] || [];
+  const matches = players.filter(p =>
+    (p.n + ' ' + p.c + ' ' + p.role).toLowerCase().includes(basketSearchQ.toLowerCase())
+  ).slice(0, 20);
+
+  return `
+    <div class="basket-grid">
+      <div class="card">
+        <h2 style="font-size:28px;color:var(--gold)">Basket Sequence</h2>
+        <p style="font-size:13px;color:var(--mute)">Order in which baskets appear in Play with AI &amp; Play with Friends (e.g. B1 → B2 → B3).</p>
+        ${sequence.map((bName, idx) => `
+          <div class="seq-item ${bName === activeBasket ? 'active' : ''}">
+            <div style="cursor:pointer;flex:1" onclick="activeBasket='${bName}';render()">
+              <strong>${idx + 1}. ${esc(bName)}</strong>
+              <small style="color:var(--mute);margin-left:6px">(${(baskets[bName] || []).length}/15)</small>
+            </div>
+            <div style="display:flex;gap:4px">
+              <button onclick="moveBasket(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
+              <button onclick="moveBasket(${idx}, 1)" ${idx === sequence.length - 1 ? 'disabled' : ''}>↓</button>
+            </div>
+          </div>
+        `).join('')}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button class="secondary" onclick="addNewBasket()">+ Add Basket</button>
+          <button class="go" onclick="saveBasketsToBackend('Basket sequence saved!')">Save Sequence</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="topbar" style="margin-bottom:10px">
+          <div>
+            <h2 style="font-size:28px;color:var(--gold)">${esc(activeBasket)} — ${curList.length}/15 Players</h2>
+            <small style="color:var(--mute)">Add up to 15 players by name and save this basket.</small>
+          </div>
+          <button class="go" onclick="saveBasketsToBackend('Saved ${esc(activeBasket)} (${curList.length} players)!')">Save ${esc(activeBasket)}</button>
+        </div>
+
+        <div style="margin-bottom:12px">
+          ${curList.length ? curList.map(id => {
+            const p = players.find(x => x.id === id);
+            if (!p) return '';
+            return `<span class="pill">${esc(p.n)} (${p.role}) <button class="danger" style="padding:1px 6px;font-size:11px" onclick="removePlayerFromBasket(${id})">×</button></span>`;
+          }).join('') : '<small style="color:var(--mute)">No players in this basket yet. Pick players below.</small>'}
+        </div>
+
+        <input placeholder="Search player name to add to ${esc(activeBasket)}..." value="${esc(basketSearchQ)}" oninput="basketSearchQ=this.value;render()" style="width:100%;margin-bottom:10px">
+        <table>
+          <tr><th>Name</th><th>Role</th><th>Country</th><th>Base</th><th>Rating</th><th>Action</th></tr>
+          ${matches.map(p => `
+            <tr>
+              <td>${esc(p.n)}</td>
+              <td>${esc(p.role)}</td>
+              <td>${esc(p.c)}</td>
+              <td>₹${p.base} L</td>
+              <td>${p.r}</td>
+              <td><button class="secondary" onclick="addPlayerToBasket(${p.id})" ${curList.includes(p.id) || curList.length >= 15 ? 'disabled' : ''}>+ Add to ${esc(activeBasket)}</button></td>
+            </tr>
+          `).join('')}
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function handleLogoUpload(franchiseIdx, input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const url = await uploadImageFile(file);
+    logos[String(franchiseIdx)] = url;
+    await api('/api/admin/logos', { method: 'POST', body: JSON.stringify({ logos }) });
+    showToast(`Uploaded logo for ${FRANCHISES[franchiseIdx]}!`);
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+async function savePolicyToBackend() {
+  const val = document.getElementById('policyEditor').value.trim();
+  if (!val) return alert('Policy text cannot be empty.');
+  policyText = val;
+  await api('/api/admin/policy', { method: 'POST', body: JSON.stringify({ policy: policyText }) });
+  showToast('Registration Privacy Policy saved!');
+}
+
+function renderLogosTab() {
+  return `
+    <div class="card">
+      <h2 style="font-size:28px;color:var(--gold)">10 IPL Franchise Logos</h2>
+      <p style="color:var(--mute);font-size:13px">Upload logos for all 10 franchises. They appear in Team Selection, Friends Room, Auction Bidder Cards, and Leaderboard.</p>
+      <table>
+        <tr><th>#</th><th>Logo</th><th>Franchise Name</th><th>Upload Logo</th></tr>
+        ${FRANCHISES.map((name, idx) => {
+          const url = logos[String(idx)];
+          const img = url
+            ? `<img class="thumb" src="${esc(url)}" alt="${esc(name)}">`
+            : `<div class="thumb">${esc(name.split(' ').map(w => w[0]).join('').slice(0, 3))}</div>`;
+          return `
+            <tr>
+              <td>${idx + 1}</td>
+              <td>${img}</td>
+              <td><strong>${esc(name)}</strong></td>
+              <td><input type="file" accept="image/*" onchange="handleLogoUpload(${idx}, this)"></td>
+            </tr>
+          `;
+        }).join('')}
+      </table>
+    </div>
+  `;
+}
+
+function renderPolicyTab() {
+  return `
+    <div class="card" style="max-width:760px">
+      <h2 style="font-size:28px;color:var(--gold)">Registration Privacy Policy</h2>
+      <p style="color:var(--mute);font-size:13px">This policy is shown to users when they click "View policy" on the Registration screen.</p>
+      <textarea id="policyEditor" rows="7" style="width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:rgba(8,19,50,0.95);color:var(--ink)">${esc(policyText)}</textarea>
+      <div style="margin-top:12px">
+        <button class="go" onclick="savePolicyToBackend()">Save Privacy Policy</button>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  adminApp.innerHTML = `
+    <div class="card topbar">
+      <div>
+        <h1 style="margin:0;font-size:36px;color:var(--gold)">IPL AUCTION — ADMIN PANEL</h1>
+        <small style="color:var(--mute)">Manage players, 15-player baskets, 10 franchise logos &amp; registration policy (2nd Server)</small>
+      </div>
+      <div class="tabs">
+        <button class="${activeTab === 'players' ? 'go' : 'secondary'}" onclick="activeTab='players';render()">Players &amp; Images</button>
+        <button class="${activeTab === 'baskets' ? 'go' : 'secondary'}" onclick="activeTab='baskets';render()">15-Player Baskets</button>
+        <button class="${activeTab === 'logos' ? 'go' : 'secondary'}" onclick="activeTab='logos';render()">10 Franchise Logos</button>
+        <button class="${activeTab === 'policy' ? 'go' : 'secondary'}" onclick="activeTab='policy';render()">Privacy Policy</button>
+        <button onclick="window.open(mainGameUrl, '_blank')">Open Auction Game</button>
+      </div>
+    </div>
+    ${activeTab === 'players' ? renderPlayersTab() : activeTab === 'baskets' ? renderBasketsTab() : activeTab === 'logos' ? renderLogosTab() : renderPolicyTab()}
+    ${toastMsg ? `<div class="toast">${esc(toastMsg)}</div>` : ''}
+  `;
+}
+
+loadAdminData();
