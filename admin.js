@@ -254,6 +254,33 @@ function moveBasket(idx, dir) {
   render();
 }
 
+function downloadAllPlayersPDF() {
+  const rowsHtml = players.map((p, idx) => {
+    const b = findPlayerBasket(p.id) || 'Unassigned';
+    return `<tr><td>${idx + 1}</td><td><strong>${esc(p.n)}</strong></td><td>${esc(p.c)}</td><td>${esc(p.role)}</td><td>₹${p.base} L</td><td>${p.r}</td><td>${p.runs}</td><td>${p.wk}</td><td>${esc(b)}</td></tr>`;
+  }).join('');
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>IPL Auction — All Players PDF</title>
+  <style>
+    body{font-family:Arial,sans-serif;color:#111;padding:20px;font-size:12px}
+    h1{margin:0 0 4px;color:#0b183e}
+    table{width:100%;border-collapse:collapse;margin-top:10px}
+    th,td{border:1px solid #ccc;padding:5px 7px;text-align:left}
+    th{background:#f4f6fb}
+    @media print{button{display:none}}
+  </style></head><body>
+  <h1>IPL Auction — All Players (${players.length})</h1>
+  <p>Generated on ${new Date().toLocaleString()} <button onclick="window.print()" style="margin-left:12px;padding:6px 12px;cursor:pointer">Save / Print PDF</button></p>
+  <table><tr><th>#</th><th>Name</th><th>Country</th><th>Role</th><th>Base</th><th>Rating</th><th>Runs</th><th>Wickets</th><th>Basket</th></tr>${rowsHtml}</table>
+  <script>window.onload=()=>{setTimeout(()=>window.print(),250);}<\/script>
+  </body></html>`;
+  const win = window.open('', '_blank');
+  if (!win) return showToast('Please allow pop-ups in your browser to download the PDF.', 'error');
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  showToast('Opened All Players PDF print preview.', 'success');
+}
+
 function renderPlayersTab() {
   const filtered = players.filter(p =>
     (p.n + ' ' + p.c + ' ' + p.role).toLowerCase().includes(searchQ.toLowerCase())
@@ -278,7 +305,10 @@ function renderPlayersTab() {
     <div class="card">
       <div class="topbar" style="margin-bottom:10px">
         <h2 style="font-size:28px;color:var(--gold)">All Players (${filtered.length})</h2>
-        <input placeholder="Search player, country, or role..." value="${esc(searchQ)}" oninput="searchQ=this.value;render()" style="min-width:260px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input placeholder="Search player, country, or role..." value="${esc(searchQ)}" oninput="searchQ=this.value;render()" style="min-width:240px">
+          <button class="secondary" onclick="downloadAllPlayersPDF()">Download PDF</button>
+        </div>
       </div>
       <table>
         <tr>
