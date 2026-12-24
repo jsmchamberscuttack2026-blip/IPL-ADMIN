@@ -30,6 +30,7 @@ load_env()
 
 ADMIN_PORT = int(os.environ.get("ADMIN_PORT", "5556"))
 MAIN_PORT = int(os.environ.get("PORT", "5555"))
+MAIN_GAME_URL = os.environ.get("MAIN_GAME_URL", f"http://127.0.0.1:{MAIN_PORT}/")
 TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "")
 TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "")
 
@@ -77,7 +78,7 @@ class AdminHandler(BaseHTTPRequestHandler):
                 "sequence": baskets_cfg.get("sequence", []),
                 "logos": logos,
                 "policy": policy,
-                "mainGameUrl": f"http://127.0.0.1:{MAIN_PORT}/",
+                "mainGameUrl": MAIN_GAME_URL,
             })
 
         if path in ("/", "", "/admin", "/admin/"):
