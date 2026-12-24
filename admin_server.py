@@ -131,8 +131,19 @@ class AdminHandler(BaseHTTPRequestHandler):
         if path == "/api/admin/baskets":
             baskets = body.get("baskets") or {}
             sequence = body.get("sequence") or []
-            db.set_admin_config("baskets", {"baskets": baskets, "sequence": sequence})
-            return self._send_json(200, {"ok": True})
+            # Enforce rule: a player in one basket cannot appear in another basket
+            seen = set()
+            clean_baskets = {}
+            ordered_keys = list(sequence) + [k for k in baskets.keys() if k not in sequence]
+            for b_name in ordered_keys:
+                unique_ids = []
+                for pid in (baskets.get(b_name) or []):
+                    if pid not in seen and len(unique_ids) < 15:
+                        seen.add(pid)
+                        unique_ids.append(pid)
+                clean_baskets[b_name] = unique_ids
+            db.set_admin_config("baskets", {"baskets": clean_baskets, "sequence": sequence})
+            return self._send_json(200, {"ok": True, "baskets": clean_baskets})
 
         if path == "/api/admin/logos":
             logos = body.get("logos") or {}

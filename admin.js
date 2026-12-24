@@ -58,16 +58,31 @@ let searchQ = '';
 let basketSearchQ = '';
 let editingId = null;
 let toastMsg = '';
+let toastType = 'success';
 let toastTimer = null;
+let pendingConfirm = null;
 let mainGameUrl = 'http://127.0.0.1:5555/';
 
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
-function showToast(msg) {
+function showToast(msg, type = 'success') {
   toastMsg = msg;
+  toastType = type;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastMsg = ''; render(); }, 2500);
+  toastTimer = setTimeout(() => { toastMsg = ''; render(); }, 3000);
   render();
+}
+
+function askConfirm(message, onConfirm) {
+  pendingConfirm = { message, onConfirm };
+  render();
+}
+
+function runPendingConfirm(ok) {
+  const act = pendingConfirm?.onConfirm;
+  pendingConfirm = null;
+  render();
+  if (ok && act) act();
 }
 
 async function api(url, opts = {}) {
@@ -100,15 +115,16 @@ async function loadAdminData() {
   render();
 }
 
-async function removeUser(userId) {
-  if (!confirm(`Remove user "${userId}" and their saved game from the database?`)) return;
-  try {
-    await api('/api/admin/users/delete', { method: 'POST', body: JSON.stringify({ userId }) });
-    usersList = usersList.filter(u => u.user_id !== userId);
-    showToast(`Removed user ${userId}`);
-  } catch (e) {
-    alert(e.message);
-  }
+function removeUser(userId) {
+  askConfirm(`Remove user "${userId}" and their saved game from the database?`, async () => {
+    try {
+      await api('/api/admin/users/delete', { method: 'POST', body: JSON.stringify({ userId }) });
+      usersList = usersList.filter(u => u.user_id !== userId);
+      showToast(`Removed user ${userId}`, 'success');
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
+  });
 }
 
 async function savePlayersToBackend(msg = 'Players saved to Turso DB!') {
@@ -124,7 +140,30 @@ async function saveBasketsToBackend(msg = 'Basket & sequence saved!') {
 function readImageAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
-    fr.onload = () => resolve(fr.result);
+    fr.onload = () => {
+      const rawUrl = fr.result;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 280;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/webp', 0.85));
+        } catch {
+          resolve(rawUrl);
+        }
+      };
+      img.onerror = () => resolve(rawUrl);
+      img.src = rawUrl;
+    };
     fr.onerror = reject;
     fr.readAsDataURL(file);
   });
@@ -132,11 +171,16 @@ function readImageAsDataUrl(file) {
 
 async function uploadImageFile(file) {
   const dataUrl = await readImageAsDataUrl(file);
-  const res = await api('/api/admin/upload', {
-    method: 'POST',
-    body: JSON.stringify({ filename: file.name, dataUrl })
-  });
-  return res.url;
+  try {
+    const res = await api('/api/admin/upload', {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, dataUrl })
+    });
+    return res.url;
+  } catch {
+    // Fallback to compressed dataUrl if upload endpoint is unavailable
+    return dataUrl;
+  }
 }
 
 async function handleRowImageUpload(playerId, input) {
@@ -150,7 +194,7 @@ async function handleRowImageUpload(playerId, input) {
       await savePlayersToBackend(`Uploaded photo for ${p.n}!`);
     }
   } catch (e) {
-    alert(e.message);
+    showToast(e.message || 'Image upload failed.', 'error');
   }
 }
 
@@ -164,11 +208,11 @@ async function addNewPlayer() {
   const wk = Number(document.getElementById('npWk').value) || 0;
   const file = document.getElementById('npPhoto').files?.[0];
 
-  if (n.length < 2) return alert('Enter player name.');
+  if (n.length < 2) return showToast('Please enter a player name (2+ characters).', 'error');
 
   let photo = '';
   if (file) {
-    try { photo = await uploadImageFile(file); } catch (e) { return alert(e.message); }
+    try { photo = await uploadImageFile(file); } catch (e) { return showToast(e.message || 'Image upload failed.', 'error'); }
   }
 
   const nextId = players.reduce((m, p) => Math.max(m, p.id), -1) + 1;
@@ -193,10 +237,18 @@ async function saveEditedPlayer(playerId) {
   await savePlayersToBackend(`Updated ${p.n}!`);
 }
 
+function findPlayerBasket(playerId) {
+  const keys = Array.from(new Set([...sequence, ...Object.keys(baskets)]));
+  return keys.find(b => (baskets[b] || []).includes(playerId)) || null;
+}
+
 function addPlayerToBasket(playerId) {
+  const existingBasket = findPlayerBasket(playerId);
+  if (existingBasket) {
+    return showToast(`Player is already selected in ${existingBasket}`, 'error');
+  }
   const list = baskets[activeBasket] || (baskets[activeBasket] = []);
-  if (list.includes(playerId)) return showToast('Player already in ' + activeBasket);
-  if (list.length >= 15) return alert(`${activeBasket} already has 15 players (max 15 per basket).`);
+  if (list.length >= 15) return showToast(`${activeBasket} already has 15 players (max 15 per basket).`, 'error');
   list.push(playerId);
   render();
 }
@@ -331,7 +383,7 @@ function renderBasketsTab() {
         <div class="topbar" style="margin-bottom:10px">
           <div>
             <h2 style="font-size:28px;color:var(--gold)">${esc(activeBasket)} — ${curList.length}/15 Players</h2>
-            <small style="color:var(--mute)">Add up to 15 players by name and save this basket.</small>
+            <small style="color:var(--mute)">Rule: Add up to 15 players per basket. A player already in one basket cannot be added to another basket.</small>
           </div>
           <button class="go" onclick="saveBasketsToBackend('Saved ${esc(activeBasket)} (${curList.length} players)!')">Save ${esc(activeBasket)}</button>
         </div>
@@ -347,16 +399,23 @@ function renderBasketsTab() {
         <input placeholder="Search player name to add to ${esc(activeBasket)}..." value="${esc(basketSearchQ)}" oninput="basketSearchQ=this.value;render()" style="width:100%;margin-bottom:10px">
         <table>
           <tr><th>Name</th><th>Role</th><th>Country</th><th>Base</th><th>Rating</th><th>Action</th></tr>
-          ${matches.map(p => `
-            <tr>
-              <td>${esc(p.n)}</td>
-              <td>${esc(p.role)}</td>
-              <td>${esc(p.c)}</td>
-              <td>₹${p.base} L</td>
-              <td>${p.r}</td>
-              <td><button class="secondary" onclick="addPlayerToBasket(${p.id})" ${curList.includes(p.id) || curList.length >= 15 ? 'disabled' : ''}>+ Add to ${esc(activeBasket)}</button></td>
-            </tr>
-          `).join('')}
+          ${matches.map(p => {
+            const assignedTo = findPlayerBasket(p.id);
+            const btnLabel = assignedTo
+              ? `In ${esc(assignedTo)}`
+              : `+ Add to ${esc(activeBasket)}`;
+            const disabled = Boolean(assignedTo) || curList.length >= 15;
+            return `
+              <tr>
+                <td>${esc(p.n)}</td>
+                <td>${esc(p.role)}</td>
+                <td>${esc(p.c)}</td>
+                <td>₹${p.base} L</td>
+                <td>${p.r}</td>
+                <td><button class="secondary" onclick="addPlayerToBasket(${p.id})" ${disabled ? 'disabled' : ''}>${btnLabel}</button></td>
+              </tr>
+            `;
+          }).join('')}
         </table>
       </div>
     </div>
@@ -370,18 +429,18 @@ async function handleLogoUpload(franchiseIdx, input) {
     const url = await uploadImageFile(file);
     logos[String(franchiseIdx)] = url;
     await api('/api/admin/logos', { method: 'POST', body: JSON.stringify({ logos }) });
-    showToast(`Uploaded logo for ${FRANCHISES[franchiseIdx]}!`);
+    showToast(`Uploaded logo for ${FRANCHISES[franchiseIdx]}!`, 'success');
   } catch (e) {
-    alert(e.message);
+    showToast(e.message || 'Logo upload failed.', 'error');
   }
 }
 
 async function savePolicyToBackend() {
   const val = document.getElementById('policyEditor').value.trim();
-  if (!val) return alert('Policy text cannot be empty.');
+  if (!val) return showToast('Policy text cannot be empty.', 'error');
   policyText = val;
   await api('/api/admin/policy', { method: 'POST', body: JSON.stringify({ policy: policyText }) });
-  showToast('Registration Privacy Policy saved!');
+  showToast('Registration Privacy Policy saved!', 'success');
 }
 
 function renderLogosTab() {
@@ -467,7 +526,19 @@ function render() {
       </div>
     </div>
     ${activeTab === 'players' ? renderPlayersTab() : activeTab === 'baskets' ? renderBasketsTab() : activeTab === 'logos' ? renderLogosTab() : activeTab === 'users' ? renderUsersTab() : renderPolicyTab()}
-    ${toastMsg ? `<div class="toast">${esc(toastMsg)}</div>` : ''}
+    ${toastMsg ? `<div class="toast ${toastType}">${esc(toastMsg)}</div>` : ''}
+    ${pendingConfirm ? `
+      <div class="modal-backdrop">
+        <div class="modal-box">
+          <h3 style="font-size:24px;color:var(--gold);margin-top:0">Confirm Action</h3>
+          <p style="margin:8px 0 16px">${esc(pendingConfirm.message)}</p>
+          <div style="display:flex;gap:10px;justify-content:flex-end">
+            <button onclick="runPendingConfirm(false)">Cancel</button>
+            <button class="danger" onclick="runPendingConfirm(true)">Confirm Remove</button>
+          </div>
+        </div>
+      </div>
+    ` : ''}
   `;
 }
 
