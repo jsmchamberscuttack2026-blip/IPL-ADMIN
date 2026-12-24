@@ -137,6 +137,23 @@ class TursoClient:
                 raise ValueError("That User ID is already taken.")
             raise
 
+    def list_users(self):
+        try:
+            return self.execute(
+                "SELECT user_id, name, email, age, created_at FROM ipl_users ORDER BY created_at DESC"
+            )
+        except Exception:
+            return list(self._mem_users.values())
+
+    def delete_user(self, user_id: str):
+        self._mem_users.pop(user_id, None)
+        self._mem_games.pop(user_id, None)
+        self.execute("DELETE FROM ipl_users WHERE user_id = ?", [user_id])
+        try:
+            self.execute("DELETE FROM ipl_games WHERE user_id = ?", [user_id])
+        except Exception:
+            pass
+
     # ---------- Games ----------
     def get_game(self, user_id: str):
         try:

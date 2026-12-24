@@ -50,8 +50,9 @@ let players = [];
 let baskets = { B1: [], B2: [], B3: [] };
 let sequence = ['B1', 'B2', 'B3'];
 let logos = {};
+let usersList = [];
 let policyText = 'Your Name, Email ID, User ID, Age, and auction progress are stored securely in the database to run your IPL Auction profile.';
-let activeTab = 'players'; // 'players' | 'baskets' | 'logos' | 'policy'
+let activeTab = 'players'; // 'players' | 'baskets' | 'logos' | 'users' | 'policy'
 let activeBasket = 'B1';
 let searchQ = '';
 let basketSearchQ = '';
@@ -81,11 +82,15 @@ async function api(url, opts = {}) {
 
 async function loadAdminData() {
   try {
-    const data = await api('/api/admin/data');
+    const [data, usersRes] = await Promise.all([
+      api('/api/admin/data'),
+      api('/api/admin/users').catch(() => ({ users: [] }))
+    ]);
     players = Array.isArray(data.players) && data.players.length ? data.players : buildDefaultPlayers();
     baskets = data.baskets && Object.keys(data.baskets).length ? data.baskets : { B1: [], B2: [], B3: [] };
     sequence = Array.isArray(data.sequence) && data.sequence.length ? data.sequence : Object.keys(baskets);
     logos = data.logos || {};
+    usersList = Array.isArray(usersRes.users) ? usersRes.users : [];
     if (data.policy) policyText = data.policy;
     if (data.mainGameUrl) mainGameUrl = data.mainGameUrl;
     if (!sequence.includes(activeBasket)) activeBasket = sequence[0] || 'B1';
@@ -93,6 +98,17 @@ async function loadAdminData() {
     players = buildDefaultPlayers();
   }
   render();
+}
+
+async function removeUser(userId) {
+  if (!confirm(`Remove user "${userId}" and their saved game from the database?`)) return;
+  try {
+    await api('/api/admin/users/delete', { method: 'POST', body: JSON.stringify({ userId }) });
+    usersList = usersList.filter(u => u.user_id !== userId);
+    showToast(`Removed user ${userId}`);
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 async function savePlayersToBackend(msg = 'Players saved to Turso DB!') {
@@ -394,6 +410,33 @@ function renderLogosTab() {
   `;
 }
 
+function renderUsersTab() {
+  return `
+    <div class="card">
+      <div class="topbar" style="margin-bottom:10px">
+        <div>
+          <h2 style="font-size:28px;color:var(--gold)">Registered Users — Total: ${usersList.length}</h2>
+          <small style="color:var(--mute)">All registered players in Turso DB with Name, Email ID, and Remove control.</small>
+        </div>
+        <button class="secondary" onclick="loadAdminData()">Refresh Users</button>
+      </div>
+      <table>
+        <tr><th>#</th><th>User ID</th><th>Name</th><th>Email ID</th><th>Age</th><th>Action</th></tr>
+        ${usersList.length ? usersList.map((u, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${esc(u.user_id)}</strong></td>
+            <td>${esc(u.name)}</td>
+            <td>${esc(u.email || '—')}</td>
+            <td>${u.age ?? '—'}</td>
+            <td><button class="danger" onclick="removeUser('${esc(u.user_id)}')">Remove</button></td>
+          </tr>
+        `).join('') : '<tr><td colspan="6"><small style="color:var(--mute)">No registered users found.</small></td></tr>'}
+      </table>
+    </div>
+  `;
+}
+
 function renderPolicyTab() {
   return `
     <div class="card" style="max-width:760px">
@@ -418,11 +461,12 @@ function render() {
         <button class="${activeTab === 'players' ? 'go' : 'secondary'}" onclick="activeTab='players';render()">Players &amp; Images</button>
         <button class="${activeTab === 'baskets' ? 'go' : 'secondary'}" onclick="activeTab='baskets';render()">15-Player Baskets</button>
         <button class="${activeTab === 'logos' ? 'go' : 'secondary'}" onclick="activeTab='logos';render()">10 Franchise Logos</button>
+        <button class="${activeTab === 'users' ? 'go' : 'secondary'}" onclick="activeTab='users';render()">Users (${usersList.length})</button>
         <button class="${activeTab === 'policy' ? 'go' : 'secondary'}" onclick="activeTab='policy';render()">Privacy Policy</button>
         <button onclick="window.open(mainGameUrl, '_blank')">Open Auction Game</button>
       </div>
     </div>
-    ${activeTab === 'players' ? renderPlayersTab() : activeTab === 'baskets' ? renderBasketsTab() : activeTab === 'logos' ? renderLogosTab() : renderPolicyTab()}
+    ${activeTab === 'players' ? renderPlayersTab() : activeTab === 'baskets' ? renderBasketsTab() : activeTab === 'logos' ? renderLogosTab() : activeTab === 'users' ? renderUsersTab() : renderPolicyTab()}
     ${toastMsg ? `<div class="toast">${esc(toastMsg)}</div>` : ''}
   `;
 }

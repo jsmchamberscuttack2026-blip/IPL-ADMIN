@@ -74,6 +74,9 @@ class AdminHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self._resolve_path()
 
+        if path == "/api/admin/users":
+            return self._send_json(200, {"users": db.list_users()})
+
         if path == "/api/admin/data":
             players = db.get_admin_config("players")
             baskets_cfg = db.get_admin_config("baskets") or {"baskets": {}, "sequence": []}
@@ -139,6 +142,13 @@ class AdminHandler(BaseHTTPRequestHandler):
         if path == "/api/admin/policy":
             policy = str(body.get("policy", "")).strip()
             db.set_admin_config("policy", policy)
+            return self._send_json(200, {"ok": True})
+
+        if path == "/api/admin/users/delete":
+            uid = str(body.get("userId", "")).strip()
+            if not uid:
+                return self._send_json(400, {"error": "Missing userId"})
+            db.delete_user(uid)
             return self._send_json(200, {"ok": True})
 
         if path == "/api/admin/upload":
