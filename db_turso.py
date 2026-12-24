@@ -41,7 +41,7 @@ class TursoClient:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
 
         res = data["results"][0]
@@ -94,6 +94,11 @@ class TursoClient:
             """CREATE TABLE IF NOT EXISTS ipl_admin_config (
                 cfg_key TEXT PRIMARY KEY,
                 value_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )""",
+            """CREATE TABLE IF NOT EXISTS ipl_images (
+                img_id TEXT PRIMARY KEY,
+                data_url TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             )""",
         ]
@@ -212,6 +217,17 @@ class TursoClient:
             return self._mem_rooms.get(room_code)
 
     # ---------- Admin Config (Players, Baskets, Sequence) ----------
+    def get_all_admin_config(self):
+        try:
+            rows = self.execute("SELECT cfg_key, value_json FROM ipl_admin_config")
+            out = {}
+            for r in rows:
+                if r.get("value_json"):
+                    out[r["cfg_key"]] = json.loads(r["value_json"])
+            return out
+        except Exception:
+            return getattr(self, "_mem_admin", {})
+
     def get_admin_config(self, cfg_key: str):
         try:
             rows = self.execute("SELECT value_json FROM ipl_admin_config WHERE cfg_key = ?", [cfg_key])
@@ -232,3 +248,28 @@ class TursoClient:
                ON CONFLICT(cfg_key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at""",
             [cfg_key, raw, now],
         )
+
+    def save_image(self, img_id: str, data_url: str):
+        now = int(time.time())
+        if not hasattr(self, "_mem_images"):
+            self._mem_images = {}
+        self._mem_images[img_id] = data_url
+        self.execute(
+            """INSERT INTO ipl_images (img_id, data_url, updated_at) VALUES (?, ?, ?)
+               ON CONFLICT(img_id) DO UPDATE SET data_url = excluded.data_url, updated_at = excluded.updated_at""",
+            [img_id, data_url, now],
+        )
+
+    def get_image(self, img_id: str):
+        if hasattr(self, "_mem_images") and img_id in self._mem_images:
+            return self._mem_images[img_id]
+        try:
+            rows = self.execute("SELECT data_url FROM ipl_images WHERE img_id = ?", [img_id])
+            if rows and rows[0].get("data_url"):
+                if not hasattr(self, "_mem_images"):
+                    self._mem_images = {}
+                self._mem_images[img_id] = rows[0]["data_url"]
+                return rows[0]["data_url"]
+        except Exception:
+            pass
+        return None

@@ -2,6 +2,7 @@
   "version": 2,
   "rewrites": [
     { "source": "/", "destination": "/admin/index.html" },
-    { "source": "/api/admin/(.*)", "destination": "/api/admin.py?route=$1" }
+    { "source": "/api/admin/(.*)", "destination": "/api/admin.py?route=$1" },
+    { "source": "/api/img/(.*)", "destination": "/api/admin.py?img=$1" }
   ]
 }

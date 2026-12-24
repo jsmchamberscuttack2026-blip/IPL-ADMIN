@@ -67,12 +67,34 @@ class AdminHandler(BaseHTTPRequestHandler):
     def _resolve_path(self):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
+        if "img" in qs and qs["img"]:
+            return "/api/img/" + qs["img"][0].lstrip("/")
         if "route" in qs and qs["route"]:
             return "/api/admin/" + qs["route"][0].lstrip("/")
         return parsed.path
 
+    def _serve_db_image(self, img_id: str):
+        data_url = db.get_image(img_id)
+        if not data_url or "," not in data_url:
+            self.send_error(404, "Image not found")
+            return
+        header, b64 = data_url.split(",", 1)
+        ctype = "image/webp"
+        if header.startswith("data:") and ";" in header:
+            ctype = header[5:].split(";", 1)[0]
+        raw = base64.b64decode(b64)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "public, max-age=31536000")
+        self.end_headers()
+        self.wfile.write(raw)
+
     def do_GET(self):
         path = self._resolve_path()
+
+        if path.startswith("/api/img/"):
+            return self._serve_db_image(path[len("/api/img/"):])
 
         if path == "/api/admin/users":
             return self._send_json(200, {"users": db.list_users()})
@@ -164,21 +186,13 @@ class AdminHandler(BaseHTTPRequestHandler):
 
         if path == "/api/admin/upload":
             data_url = str(body.get("dataUrl", ""))
-            filename = str(body.get("filename", "player.png"))
+            filename = str(body.get("filename", "player.webp"))
             if not data_url.startswith("data:image/") or "," not in data_url:
                 return self._send_json(400, {"error": "Invalid image data"})
-            header, b64 = data_url.split(",", 1)
-            ext = "jpg" if ("jpeg" in header or "jpg" in header) else ("webp" if "webp" in header else "png")
-            safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", Path(filename).stem)[:32] or "player"
-            try:
-                out_dir = ROOT / "assets" / "players"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                out_name = f"{safe_stem}_{int(time.time() * 1000)}.{ext}"
-                (out_dir / out_name).write_bytes(base64.b64decode(b64))
-                return self._send_json(200, {"url": f"/assets/players/{out_name}"})
-            except OSError:
-                # Read-only serverless filesystem (e.g., Vercel): return dataUrl directly
-                return self._send_json(200, {"url": data_url})
+            safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", Path(filename).stem)[:24] or "img"
+            img_id = f"{safe_stem}_{int(time.time() * 1000)}"
+            db.save_image(img_id, data_url)
+            return self._send_json(200, {"url": f"/api/img/{img_id}"})
 
         return self._send_json(404, {"error": "Unknown API route"})
 

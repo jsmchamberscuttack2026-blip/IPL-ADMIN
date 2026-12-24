@@ -91,7 +91,7 @@ async function api(url, opts = {}) {
     ...opts
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) throw new Error(data.error || `Request failed (HTTP ${res.status})`);
   return data;
 }
 
@@ -145,7 +145,7 @@ function readImageAsDataUrl(file) {
       const img = new Image();
       img.onload = () => {
         try {
-          const maxDim = 280;
+          const maxDim = 200;
           let w = img.width, h = img.height;
           if (w > maxDim || h > maxDim) {
             if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
@@ -156,7 +156,7 @@ function readImageAsDataUrl(file) {
           canvas.height = h;
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/webp', 0.85));
+          resolve(canvas.toDataURL('image/webp', 0.78));
         } catch {
           resolve(rawUrl);
         }
@@ -171,16 +171,11 @@ function readImageAsDataUrl(file) {
 
 async function uploadImageFile(file) {
   const dataUrl = await readImageAsDataUrl(file);
-  try {
-    const res = await api('/api/admin/upload', {
-      method: 'POST',
-      body: JSON.stringify({ filename: file.name, dataUrl })
-    });
-    return res.url;
-  } catch {
-    // Fallback to compressed dataUrl if upload endpoint is unavailable
-    return dataUrl;
-  }
+  const res = await api('/api/admin/upload', {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, dataUrl })
+  });
+  return res.url;
 }
 
 async function handleRowImageUpload(playerId, input) {
