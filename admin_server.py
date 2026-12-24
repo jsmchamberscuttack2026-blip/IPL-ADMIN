@@ -7,7 +7,7 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from db_turso import TursoClient
 
@@ -64,8 +64,15 @@ class AdminHandler(BaseHTTPRequestHandler):
             return {}
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
+    def _resolve_path(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        if "route" in qs and qs["route"]:
+            return "/api/admin/" + qs["route"][0].lstrip("/")
+        return parsed.path
+
     def do_GET(self):
-        path = urlparse(self.path).path
+        path = self._resolve_path()
 
         if path == "/api/admin/data":
             players = db.get_admin_config("players")
@@ -105,7 +112,7 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        path = urlparse(self.path).path
+        path = self._resolve_path()
         try:
             body = self._read_json()
         except Exception:

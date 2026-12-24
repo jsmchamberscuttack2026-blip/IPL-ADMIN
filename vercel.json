@@ -2,6 +2,6 @@
   "version": 2,
   "rewrites": [
     { "source": "/", "destination": "/admin/index.html" },
-    { "source": "/api/admin/(.*)", "destination": "/api/admin.py" }
+    { "source": "/api/admin/(.*)", "destination": "/api/admin.py?route=$1" }
   ]
 }
