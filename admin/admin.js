@@ -329,9 +329,9 @@ function renderPlayersTab() {
 
 function renderBasketsTab() {
   const curList = baskets[activeBasket] || [];
-  const matches = players.filter(p =>
-    (p.n + ' ' + p.c + ' ' + p.role).toLowerCase().includes(basketSearchQ.toLowerCase())
-  ).slice(0, 20);
+  const matches = players
+    .filter(p => (p.n + ' ' + p.c + ' ' + p.role).toLowerCase().includes(basketSearchQ.toLowerCase()))
+    .sort((a, b) => (findPlayerBasket(a.id) ? 1 : 0) - (findPlayerBasket(b.id) ? 1 : 0));
 
   return `
     <div class="basket-grid">
