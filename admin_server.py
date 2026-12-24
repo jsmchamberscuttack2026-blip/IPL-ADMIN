@@ -74,21 +74,25 @@ class AdminHandler(BaseHTTPRequestHandler):
         return parsed.path
 
     def _serve_db_image(self, img_id: str):
-        data_url = db.get_image(img_id)
-        if not data_url or "," not in data_url:
-            self.send_error(404, "Image not found")
-            return
-        header, b64 = data_url.split(",", 1)
-        ctype = "image/webp"
-        if header.startswith("data:") and ";" in header:
-            ctype = header[5:].split(";", 1)[0]
-        raw = base64.b64decode(b64)
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "public, max-age=31536000")
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            img_id = img_id.split("?", 1)[0].strip("/")
+            data_url = db.get_image(img_id)
+            if not data_url or "," not in data_url:
+                self.send_error(404, "Image not found")
+                return
+            header, b64 = data_url.split(",", 1)
+            ctype = header[5:].split(";", 1)[0] if (header.startswith("data:") and ";" in header) else "image/webp"
+            b64_clean = b64.strip()
+            b64_clean += "=" * (-len(b64_clean) % 4)
+            raw = base64.b64decode(b64_clean)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=31536000")
+            self.end_headers()
+            self.wfile.write(raw)
+        except Exception as exc:
+            self.send_error(500, f"Image error: {exc}")
 
     def do_GET(self):
         path = self._resolve_path()
