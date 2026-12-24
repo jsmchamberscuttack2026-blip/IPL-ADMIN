@@ -12,24 +12,6 @@ function buildDefaultPlayers() {
       sr: Math.floor(110 + +r / 2)
     };
   });
-  for (let i = 1; list.length < 220; i++) {
-    const role = ['BAT', 'BOWL', 'AR', 'WK'][i % 4];
-    const r = 55 + (i % 18);
-    const m = 12 + (i % 25);
-    list.push({
-      id: list.length,
-      n: 'Uncapped Prospect ' + i,
-      role,
-      c: i % 7 ? 'India' : 'Australia',
-      base: 30,
-      r,
-      photo: '',
-      m,
-      runs: role === 'BOWL' ? 60 : Math.floor(r * m / 3),
-      wk: /BOWL|AR/.test(role) ? Math.floor(m * r / 90) : 0,
-      sr: Math.floor(110 + r / 2)
-    });
-  }
   return list;
 }
 
